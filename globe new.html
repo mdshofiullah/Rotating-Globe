@@ -1,0 +1,276 @@
+<!--
+  ╔══════════════════════════════════════════════════════════════════╗                        ║
+  ║  Paste the entire contents of this file into an          ║
+  ║  "Code Block" element. Three.js is loaded from CDN.             ║
+  ╚══════════════════════════════════════════════════════════════════╝
+
+  HOW TO USE IN OXYGEN BUILDER
+  ─────────────────────────────
+  1. Add a "Code Block" element to your section/div.
+  2. Paste ALL of this code (HTML + style + script) into it.
+  3. Set the parent container to the size you want the globe
+     (e.g. width: 100%, height: 600px) — the canvas fills it.
+  4. Done. The globe self-initialises on page load.
+
+  CUSTOMISATION QUICK-REFERENCE
+  ──────────────────────────────
+  • Globe colour  → GLOBE_COLOR   (default #050e1c — dark navy)
+  • Grid / dots   → GOLD          (default #C9A96A — warm gold)
+  • Rotation speed→ ROTATION_SPEED (full rotation in 60 s)
+  • Cities        → CITIES array  (lat/lng pairs)
+  • Canvas size   → edit #globe-wrap CSS below
+-->
+
+<style>
+  /* ── Container ───────────────────────────────────────────────── */
+  #globe-wrap {
+    position: relative;
+    width: 100%;
+    /* Change this height to suit your layout */
+    height: 600px;
+    overflow: hidden;
+    background: transparent;   /* set to #040e1e if you need a bg */
+  }
+
+  #globe-wrap canvas {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  /* Subtle left-edge gradient fade (mirrors the React site) */
+  #globe-fade {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to right, #040e1e 0%, transparent 35%);
+    pointer-events: none;
+    z-index: 2;
+  }
+</style>
+
+<!-- Canvas host -->
+<div id="globe-wrap">
+  <div id="globe-fade"></div>
+</div>
+
+<script type="module">
+/* ─────────────────────────────────────────────────────────────────
+   Load Three.js from CDN (r165 — stable, ESM build)
+   ───────────────────────────────────────────────────────────────── */
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js';
+
+/* ─────────────────────────────────────────────────────────────────
+   CONFIG  — edit these to customise the globe
+   ───────────────────────────────────────────────────────────────── */
+const GOLD          = '#C9A96A';
+const GLOBE_COLOR   = '#050e1c';
+const SPHERE_RADIUS = 2.5;
+const ROTATION_SPEED = (2 * Math.PI) / 60;   // one full rotation per 60 s
+
+/* Cities shown as pulsing gold dots on the surface */
+const CITIES = [
+  { name: 'Zurich',   lat: 47.3769, lng:  8.5417 },
+  { name: 'Sarajevo', lat: 43.8563, lng: 18.4131 },
+  { name: 'Tangier',  lat: 35.7595, lng: -5.8340 },
+];
+
+/* ─────────────────────────────────────────────────────────────────
+   HELPERS
+   ───────────────────────────────────────────────────────────────── */
+function latLngToVec3(lat, lng, r) {
+  const phi   = (90 - lat) * (Math.PI / 180);
+  const theta = (lng + 180) * (Math.PI / 180);
+  return new THREE.Vector3(
+    -r * Math.sin(phi) * Math.cos(theta),
+     r * Math.cos(phi),
+     r * Math.sin(phi) * Math.sin(theta),
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   SCENE SETUP
+   ───────────────────────────────────────────────────────────────── */
+const wrap = document.getElementById('globe-wrap');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+renderer.setClearColor(0x000000, 0);          // transparent background
+wrap.insertBefore(renderer.domElement, wrap.firstChild);
+
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, wrap.clientWidth / wrap.clientHeight, 0.1, 100);
+camera.position.set(0, 0, 7);
+
+/* ─────────────────────────────────────────────────────────────────
+   GLOBE GROUP  (holds sphere + grid + glow + markers + arcs)
+   ───────────────────────────────────────────────────────────────── */
+const globeGroup = new THREE.Group();
+globeGroup.rotation.x =  0.15;
+globeGroup.rotation.y = -Math.PI * 0.55;   // Europe faces the viewer on load
+scene.add(globeGroup);
+
+/* ── Main sphere ─────────────────────────────────────────────── */
+const sphereGeo = new THREE.SphereGeometry(SPHERE_RADIUS, 64, 64);
+const sphereMat = new THREE.MeshStandardMaterial({
+  color: GLOBE_COLOR,
+  roughness: 0.85,
+  metalness: 0.04,
+});
+globeGroup.add(new THREE.Mesh(sphereGeo, sphereMat));
+
+/* ── Latitude / longitude wireframe grid ─────────────────────── */
+const gridGeo = new THREE.SphereGeometry(SPHERE_RADIUS + 0.006, 28, 28);
+const gridMat = new THREE.MeshBasicMaterial({
+  color: GOLD,
+  wireframe: true,
+  transparent: true,
+  opacity: 0.04,
+});
+globeGroup.add(new THREE.Mesh(gridGeo, gridMat));
+
+/* ── Atmospheric glow ────────────────────────────────────────── */
+const glowGeo = new THREE.SphereGeometry(SPHERE_RADIUS + 0.08, 32, 32);
+const glowMat = new THREE.MeshBasicMaterial({
+  color: GOLD,
+  transparent: true,
+  opacity: 0.022,
+  side: THREE.BackSide,
+});
+globeGroup.add(new THREE.Mesh(glowGeo, glowMat));
+
+/* ── Lighting ────────────────────────────────────────────────── */
+scene.add(new THREE.AmbientLight(0xffffff, 0.07));
+const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+sun.position.set(6, 4, 6);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(new THREE.Color(GOLD), 0.15);
+fill.position.set(-4, -2, -4);
+scene.add(fill);
+
+/* ─────────────────────────────────────────────────────────────────
+   CITY MARKERS  (pulsing dot + expanding ring)
+   ───────────────────────────────────────────────────────────────── */
+const goldColor = new THREE.Color(GOLD);
+
+const cityMarkers = CITIES.map(city => {
+  const pos = latLngToVec3(city.lat, city.lng, SPHERE_RADIUS + 0.025);
+
+  /* Orient the flat circle so it faces outward from the sphere centre */
+  const quaternion = new THREE.Quaternion();
+  quaternion.setFromUnitVectors(
+    new THREE.Vector3(0, 0, 1),
+    pos.clone().normalize(),
+  );
+
+  const group = new THREE.Group();
+  group.position.copy(pos);
+  group.quaternion.copy(quaternion);
+  globeGroup.add(group);
+
+  /* Inner dot */
+  const dotMat = new THREE.MeshBasicMaterial({
+    color: goldColor,
+    transparent: true,
+    opacity: 1,
+    depthWrite: false,
+  });
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.03, 20), dotMat);
+  group.add(dot);
+
+  /* Pulsing ring */
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: goldColor,
+    transparent: true,
+    opacity: 0.4,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.038, 0.055, 28), ringMat);
+  group.add(ring);
+
+  return { dot, dotMat, ring, ringMat };
+});
+
+/* ─────────────────────────────────────────────────────────────────
+   ARCS between cities  (quadratic bezier curves)
+   ───────────────────────────────────────────────────────────────── */
+function makeArc(cityA, cityB) {
+  const p1  = latLngToVec3(cityA.lat, cityA.lng, SPHERE_RADIUS + 0.025);
+  const p2  = latLngToVec3(cityB.lat, cityB.lng, SPHERE_RADIUS + 0.025);
+  const mid = p1.clone().add(p2).normalize().multiplyScalar(SPHERE_RADIUS * 1.3);
+
+  const curve    = new THREE.QuadraticBezierCurve3(p1, mid, p2);
+  const points   = curve.getPoints(64);
+  const geometry = new THREE.BufferGeometry().setFromPoints(points);
+
+  const material = new THREE.LineBasicMaterial({
+    color: goldColor,
+    transparent: true,
+    opacity: 0.25,
+    depthWrite: false,
+  });
+
+  const line = new THREE.Line(geometry, material);
+  globeGroup.add(line);
+  return { line, material };
+}
+
+const arcs = [
+  makeArc(CITIES[0], CITIES[1]),
+  makeArc(CITIES[1], CITIES[2]),
+  makeArc(CITIES[0], CITIES[2]),
+];
+
+/* ─────────────────────────────────────────────────────────────────
+   ANIMATION LOOP
+   ───────────────────────────────────────────────────────────────── */
+const clock = new THREE.Clock();
+let prevTime = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  const elapsed = clock.getElapsedTime();
+  const delta   = elapsed - prevTime;
+  prevTime      = elapsed;
+
+  /* Rotate globe */
+  globeGroup.rotation.y += ROTATION_SPEED * delta;
+
+  /* City marker pulses */
+  cityMarkers.forEach(({ dotMat, ringMat, ring }, i) => {
+    const offset = i * 0.8;                       // stagger per city
+    const t = elapsed + offset;
+
+    /* Dot brightness pulse */
+    dotMat.opacity = 0.75 + 0.25 * Math.sin((t * 2 * Math.PI) / 3);
+
+    /* Ring expand + fade */
+    const rp = 0.5 + 0.5 * Math.sin((t * 2 * Math.PI) / 3 - 0.6);
+    ring.scale.setScalar(1 + rp * 0.9);
+    ringMat.opacity = (1 - rp) * 0.45;
+  });
+
+  /* Arc shimmer */
+  arcs.forEach(({ material }, i) => {
+    material.opacity = 0.18 + 0.12 * Math.sin(elapsed * 0.65 + i * 0.5);
+  });
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+/* ─────────────────────────────────────────────────────────────────
+   RESIZE HANDLER
+   ───────────────────────────────────────────────────────────────── */
+const resizeObserver = new ResizeObserver(() => {
+  const w = wrap.clientWidth;
+  const h = wrap.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+});
+resizeObserver.observe(wrap);
+</script>
